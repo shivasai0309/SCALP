@@ -4,7 +4,7 @@
 # ============================================================
 
 # --- TELEGRAM ---
-TELEGRAM_BOT_TOKEN = "8583307212:AAEaVOCk7ZjgOebx1TwYPoyaz1b1_ssXiag"
+TELEGRAM_BOT_TOKEN = "8583307212:AAH0xUCHYuadmESHQk-hB9xUPVvYJfgn74M"
 TELEGRAM_CHAT_ID   = "1008718714"                     # Shiva sai — @Shivasai300
 
 # --- TRADING PAIRS (Binance symbols) ---
