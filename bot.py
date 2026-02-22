@@ -4,7 +4,6 @@ Commands: /start /stop /status /btc /eth /sol /bnb /xrp /settings /context
 """
 
 import asyncio
-import time
 import ccxt
 from datetime import datetime, timezone
 from telegram import Update, Bot
@@ -23,8 +22,9 @@ from market_context import (
 
 # ── State ──────────────────────────────────────────────────────────────────
 bot_active        = False
-last_signals: dict = {}   # {symbol+direction: timestamp}
-exchange = ccxt.binance({"enableRateLimit": True})
+last_signals: dict = {}
+# Bybit — no geo-restrictions, works from any Railway server region
+exchange = ccxt.bybit({"enableRateLimit": True})
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────
@@ -249,7 +249,11 @@ async def main():
 
     await app.initialize()
     await app.start()
-    await app.updater.start_polling(drop_pending_updates=True)
+    # drop_pending_updates=True clears any conflicting sessions from old deploys
+    await app.updater.start_polling(
+        drop_pending_updates=True,
+        allowed_updates=["message"],
+    )
 
     # Run scanner alongside bot
     await run_scanner(app.bot)

@@ -10,6 +10,10 @@ from datetime import datetime, timezone
 from indicators import calculate_ema, calculate_rsi, calculate_atr, calculate_volume_ma
 from config import HIGH_LIQUIDITY_SESSIONS, LOW_LIQUIDITY_SESSIONS, ATR_PERIOD
 
+# Bybit has no geo-restrictions — works from Railway US servers
+def create_exchange():
+    return ccxt.bybit({"enableRateLimit": True})
+
 
 def fetch_ohlcv(exchange, symbol: str, timeframe: str, limit: int = 100) -> pd.DataFrame:
     """Fetch OHLCV candles from Binance and return as DataFrame."""
