@@ -1,10 +1,9 @@
 """
 indicators.py — All technical indicator calculations
-Uses pandas + pandas_ta for reliability
+Pure pandas + numpy implementation. No external TA library needed.
 """
 
 import pandas as pd
-import pandas_ta as ta
 import numpy as np
 
 
@@ -13,24 +12,47 @@ def calculate_ema(df: pd.DataFrame, period: int) -> pd.Series:
 
 
 def calculate_rsi(df: pd.DataFrame, period: int = 14) -> pd.Series:
-    return ta.rsi(df["close"], length=period)
+    delta = df["close"].diff()
+    gain  = delta.clip(lower=0)
+    loss  = -delta.clip(upper=0)
+    avg_gain = gain.ewm(com=period - 1, min_periods=period).mean()
+    avg_loss = loss.ewm(com=period - 1, min_periods=period).mean()
+    rs  = avg_gain / avg_loss.replace(0, np.nan)
+    rsi = 100 - (100 / (1 + rs))
+    return rsi.fillna(50)
 
 
 def calculate_macd(df: pd.DataFrame):
-    macd = ta.macd(df["close"], fast=12, slow=26, signal=9)
-    return macd  # Returns DataFrame with MACD_12_26_9, MACDh_12_26_9, MACDs_12_26_9
+    ema12  = df["close"].ewm(span=12, adjust=False).mean()
+    ema26  = df["close"].ewm(span=26, adjust=False).mean()
+    macd   = ema12 - ema26
+    signal = macd.ewm(span=9, adjust=False).mean()
+    hist   = macd - signal
+    result = pd.DataFrame({
+        "MACD_12_26_9":  macd,
+        "MACDs_12_26_9": signal,
+        "MACDh_12_26_9": hist,
+    })
+    return result
 
 
 def calculate_vwap(df: pd.DataFrame) -> pd.Series:
-    """VWAP — typical price * volume / cumulative volume"""
     typical_price = (df["high"] + df["low"] + df["close"]) / 3
-    cumulative_tp_vol = (typical_price * df["volume"]).cumsum()
-    cumulative_vol = df["volume"].cumsum()
-    return cumulative_tp_vol / cumulative_vol
+    cum_tp_vol    = (typical_price * df["volume"]).cumsum()
+    cum_vol       = df["volume"].cumsum()
+    return cum_tp_vol / cum_vol.replace(0, np.nan)
 
 
 def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
-    return ta.atr(df["high"], df["low"], df["close"], length=period)
+    high       = df["high"]
+    low        = df["low"]
+    prev_close = df["close"].shift(1)
+    tr = pd.concat([
+        high - low,
+        (high - prev_close).abs(),
+        (low  - prev_close).abs(),
+    ], axis=1).max(axis=1)
+    return tr.ewm(com=period - 1, min_periods=period).mean()
 
 
 def calculate_volume_ma(df: pd.DataFrame, period: int = 20) -> pd.Series:
@@ -38,34 +60,24 @@ def calculate_volume_ma(df: pd.DataFrame, period: int = 20) -> pd.Series:
 
 
 def detect_support_resistance(df: pd.DataFrame, lookback: int = 50) -> dict:
-    """
-    Simple S/R detection using recent swing highs and lows.
-    Returns dict with lists of support and resistance price levels.
-    """
-    recent = df.tail(lookback)
-    highs = []
-    lows  = []
+    recent = df.tail(lookback).reset_index(drop=True)
+    highs  = []
+    lows   = []
 
     for i in range(2, len(recent) - 2):
-        # Swing high
-        if (recent["high"].iloc[i] > recent["high"].iloc[i-1] and
-            recent["high"].iloc[i] > recent["high"].iloc[i-2] and
-            recent["high"].iloc[i] > recent["high"].iloc[i+1] and
-            recent["high"].iloc[i] > recent["high"].iloc[i+2]):
-            highs.append(recent["high"].iloc[i])
+        h = recent["high"].iloc
+        l = recent["low"].iloc
 
-        # Swing low
-        if (recent["low"].iloc[i] < recent["low"].iloc[i-1] and
-            recent["low"].iloc[i] < recent["low"].iloc[i-2] and
-            recent["low"].iloc[i] < recent["low"].iloc[i+1] and
-            recent["low"].iloc[i] < recent["low"].iloc[i+2]):
-            lows.append(recent["low"].iloc[i])
+        if h[i] > h[i-1] and h[i] > h[i-2] and h[i] > h[i+1] and h[i] > h[i+2]:
+            highs.append(h[i])
+
+        if l[i] < l[i-1] and l[i] < l[i-2] and l[i] < l[i+1] and l[i] < l[i+2]:
+            lows.append(l[i])
 
     return {"resistance": highs, "support": lows}
 
 
 def is_near_level(price: float, levels: list, zone_pct: float = 0.3) -> bool:
-    """Check if price is within zone_pct% of any level in the list."""
     for level in levels:
         if abs(price - level) / level * 100 <= zone_pct:
             return True
@@ -73,21 +85,15 @@ def is_near_level(price: float, levels: list, zone_pct: float = 0.3) -> bool:
 
 
 def detect_macd_divergence(df: pd.DataFrame, macd_col: str = "MACDh_12_26_9") -> str:
-    """
-    Simple divergence check on last 3 candles.
-    Returns 'bullish', 'bearish', or 'none'
-    """
-    if len(df) < 5:
+    if len(df) < 5 or macd_col not in df.columns:
         return "none"
 
     prices = df["close"].values[-5:]
     hist   = df[macd_col].values[-5:]
 
-    # Bullish: price lower low, MACD higher low
     if prices[-1] < prices[-3] and hist[-1] > hist[-3]:
         return "bullish"
 
-    # Bearish: price higher high, MACD lower high
     if prices[-1] > prices[-3] and hist[-1] < hist[-3]:
         return "bearish"
 
