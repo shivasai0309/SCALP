@@ -234,6 +234,22 @@ async def cmd_settings(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 # ── Entry Point ────────────────────────────────────────────────────────────
 
 async def main():
+    # First, forcefully clear any existing webhook/polling sessions
+    import httpx
+    try:
+        async with httpx.AsyncClient() as client:
+            await client.get(
+                f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/deleteWebhook",
+                params={"drop_pending_updates": "true"},
+                timeout=10,
+            )
+            print("[INIT] Cleared existing Telegram sessions")
+    except Exception as e:
+        print(f"[INIT] Could not clear sessions (non-fatal): {e}")
+
+    # Wait to ensure old polling sessions expire on Telegram's side
+    await asyncio.sleep(5)
+
     app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
 
     app.add_handler(CommandHandler("start",    cmd_start))
@@ -249,13 +265,12 @@ async def main():
 
     await app.initialize()
     await app.start()
-    # drop_pending_updates=True clears any conflicting sessions from old deploys
     await app.updater.start_polling(
         drop_pending_updates=True,
         allowed_updates=["message"],
     )
 
-    # Run scanner alongside bot
+    print("[INIT] Bot polling started successfully")
     await run_scanner(app.bot)
 
 
