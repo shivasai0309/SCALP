@@ -14,7 +14,7 @@ from config import (
     TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID,
     COINS, SCAN_INTERVAL_SECONDS, SIGNAL_COOLDOWN_MINUTES, MIN_CONFLUENCE
 )
-from signal_engine import evaluate_coin, format_signal_message
+from signal_engine import evaluate_coin, format_signal_message, get_coin_watch
 from market_context import (
     get_btc_market_context, get_session_info,
     build_market_context_message, fetch_ohlcv
@@ -68,34 +68,67 @@ async def run_scanner(bot: Bot):
             session        = get_session_info()
             market_context = get_btc_market_context(exchange)
 
-            # If market suppressed, notify once and wait
             if market_context["mode"] == "suppressed":
                 print(f"[SCANNER] Market suppressed — skipping scan")
+                await send_message(bot,
+                    f"⛔ *MARKET SUPPRESSED*\n"
+                    f"Extreme volatility detected. Signals paused until conditions normalize.\n"
+                    f"🕐 {datetime.now(timezone.utc).strftime('%H:%M UTC')}"
+                )
                 await asyncio.sleep(SCAN_INTERVAL_SECONDS)
                 continue
+
+            signals_sent = 0
+            watch_rows   = []
 
             for symbol in COINS:
                 try:
                     sig = evaluate_coin(exchange, symbol, market_context, session)
 
-                    if sig is None:
-                        print(f"[SCAN] {symbol} — no signal")
-                        continue
-
-                    if is_on_cooldown(symbol, sig["direction"]):
-                        print(f"[SCAN] {symbol} {sig['direction']} — on cooldown")
-                        continue
-
-                    # Signal qualifies — send it
-                    msg = format_signal_message(sig)
-                    await send_message(bot, msg)
-                    mark_signal_sent(symbol, sig["direction"])
-                    print(f"[SIGNAL] {symbol} {sig['direction']} {sig['score']}/6 — sent")
-
-                    await asyncio.sleep(1)  # small delay between sends
+                    if sig and not is_on_cooldown(symbol, sig["direction"]):
+                        msg = format_signal_message(sig)
+                        await send_message(bot, msg)
+                        mark_signal_sent(symbol, sig["direction"])
+                        print(f"[SIGNAL] {symbol} {sig['direction']} {sig['score']}/6 — sent")
+                        signals_sent += 1
+                        await asyncio.sleep(1)
+                    else:
+                        # Collect watch data for this coin
+                        watch = get_coin_watch(exchange, symbol, market_context)
+                        watch_rows.append(watch)
+                        print(f"[SCAN] {symbol} — {watch.get('score', 0)}/6")
 
                 except Exception as coin_err:
                     print(f"[ERROR] {symbol}: {coin_err}")
+
+            # Send market watch for coins that didn't signal
+            if watch_rows:
+                now_utc = datetime.now(timezone.utc).strftime("%H:%M UTC")
+                lines = []
+                for w in watch_rows:
+                    if w.get("error"):
+                        lines.append(f"⚪ {w['symbol'].replace('USDT','/USDT'):12s} — data unavailable")
+                        continue
+                    score     = w["score"]
+                    bar       = "✅" * score + "⬜" * (6 - score)
+                    vol_tag   = "🔥 Vol!" if w["vol_spike"] else "Vol ok"
+                    close_tag = " ← *Watch*" if score >= 3 else ""
+                    lines.append(
+                        f"{w['ema_emoji']} `{w['symbol'].replace('USDT','/USDT'):<9}` "
+                        f"RSI {w['rsi']:5.1f}  {w['ema_state']:<4}  {vol_tag}  "
+                        f"{bar} {score}/6{close_tag}"
+                    )
+
+                mode_emoji = market_context.get("mode_emoji", "✅")
+                mode_desc  = market_context.get("description", "")
+
+                watch_msg = (
+                    f"👁 *MARKET WATCH — {now_utc}*\n\n"
+                    + "\n".join(lines)
+                    + f"\n\n{mode_emoji} {mode_desc}"
+                    + f"\nSession: {session['emoji']} {session['name']}"
+                )
+                await send_message(bot, watch_msg)
 
         except Exception as loop_err:
             print(f"[ERROR] Scanner loop: {loop_err}")
@@ -271,7 +304,18 @@ async def main():
     )
 
     print("[INIT] Bot polling started successfully")
-    await run_scanner(app.bot)
+
+    # Run scanner as a background task alongside polling
+    scanner_task = asyncio.create_task(run_scanner(app.bot))
+
+    try:
+        await scanner_task
+    except asyncio.CancelledError:
+        pass
+    finally:
+        await app.updater.stop()
+        await app.stop()
+        await app.shutdown()
 
 
 if __name__ == "__main__":

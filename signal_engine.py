@@ -265,3 +265,84 @@ def format_signal_message(sig: dict) -> str:
         f"🕐 Signal Time: {now_utc}"
     )
     return msg
+
+
+def get_coin_watch(exchange, symbol: str, market_context: dict) -> dict:
+    """
+    Quick snapshot of a coin's current indicator state for Market Watch.
+    Returns a lightweight dict — no full signal calculation needed.
+    """
+    from market_context import fetch_ohlcv
+
+    df = fetch_ohlcv(exchange, symbol.replace("USDT", "/USDT"), "5m", limit=60)
+    if df.empty or len(df) < 30:
+        return {"symbol": symbol, "error": True}
+
+    ema_fast   = calculate_ema(df, EMA_FAST)
+    ema_slow   = calculate_ema(df, EMA_SLOW)
+    rsi        = calculate_rsi(df, RSI_PERIOD)
+    vol_ma     = calculate_volume_ma(df, 20)
+    macd_df    = calculate_macd(df)
+    vwap       = calculate_vwap(df)
+    sr         = detect_support_resistance(df, lookback=60)
+
+    last_close  = df["close"].iloc[-1]
+    last_fast   = ema_fast.iloc[-1]
+    last_slow   = ema_slow.iloc[-1]
+    prev_fast   = ema_fast.iloc[-2]
+    last_rsi    = round(rsi.iloc[-1], 1)
+    last_vol    = df["volume"].iloc[-1]
+    last_vol_ma = vol_ma.iloc[-1]
+    last_vwap   = vwap.iloc[-1]
+
+    macd_hist_col = [c for c in macd_df.columns if "MACDh" in c]
+    last_macd_hist = macd_df[macd_hist_col[0]].iloc[-1] if macd_hist_col else 0
+    prev_macd_hist = macd_df[macd_hist_col[0]].iloc[-2] if macd_hist_col else 0
+
+    volume_spike = last_vol >= (last_vol_ma * VOLUME_SPIKE_MULTIPLIER)
+
+    # EMA direction
+    if last_fast > last_slow and last_fast > prev_fast:
+        ema_state = "Bull"
+        ema_emoji = "📈"
+    elif last_fast < last_slow and last_fast < prev_fast:
+        ema_state = "Bear"
+        ema_emoji = "📉"
+    else:
+        ema_state = "Flat"
+        ema_emoji = "↔️"
+
+    # Quick confluence score (long biased)
+    long_score = sum([
+        last_fast > last_slow,
+        RSI_MIDLINE < last_rsi < 70,
+        last_close > last_vwap,
+        last_macd_hist > 0,
+        volume_spike,
+        is_near_level(last_close, sr["support"], SR_ZONE_PCT),
+    ])
+
+    # Short confluence score
+    short_score = sum([
+        last_fast < last_slow,
+        30 < last_rsi < RSI_MIDLINE,
+        last_close < last_vwap,
+        last_macd_hist < 0,
+        volume_spike,
+        is_near_level(last_close, sr["resistance"], SR_ZONE_PCT),
+    ])
+
+    best_score = max(long_score, short_score)
+    bias = "LONG" if long_score >= short_score else "SHORT"
+
+    return {
+        "symbol":      symbol,
+        "error":       False,
+        "rsi":         last_rsi,
+        "ema_state":   ema_state,
+        "ema_emoji":   ema_emoji,
+        "vol_spike":   volume_spike,
+        "score":       best_score,
+        "bias":        bias,
+        "price":       round(last_close, 4),
+    }
