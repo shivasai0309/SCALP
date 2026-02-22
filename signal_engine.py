@@ -20,7 +20,7 @@ from config import (
 from datetime import datetime, timezone
 
 
-def evaluate_coin(exchange, symbol: str, market_context: dict, session: dict) -> dict | None:
+def evaluate_coin(exchange, symbol: str, market_context: dict, session: dict):
     """
     Run the full CFL model on a single coin.
     Returns a signal dict if threshold met, else None.
@@ -60,10 +60,11 @@ def evaluate_coin(exchange, symbol: str, market_context: dict, session: dict) ->
     last_macd_hist = macd_df[macd_hist_col[0]].iloc[-1] if macd_hist_col else 0
     prev_macd_hist = macd_df[macd_hist_col[0]].iloc[-2] if macd_hist_col else 0
 
-    divergence = detect_macd_divergence(
-        pd.concat([df, macd_df], axis=1) if macd_hist_col else df,
-        macd_col=macd_hist_col[0] if macd_hist_col else "close"
-    )
+    if macd_hist_col:
+        merged_df = pd.concat([df, macd_df], axis=1)
+        divergence = detect_macd_divergence(merged_df, macd_col=macd_hist_col[0])
+    else:
+        divergence = "none"
 
     volume_spike = last_vol >= (last_vol_ma * VOLUME_SPIKE_MULTIPLIER)
 
