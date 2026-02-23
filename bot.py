@@ -22,12 +22,11 @@ from market_context import (
 # ── State ──────────────────────────────────────────────────────────────────
 bot_active     = False
 last_signals   = {}
+exchange       = None  # Data fetched via Kraken in market_context.py
 
-# No exchange needed — yfinance handles all data fetching
-exchange       = None
-
-PORT           = int(os.environ.get("PORT", 8443))
-WEBHOOK_URL    = os.environ.get("WEBHOOK_URL", "")
+# Railway always injects PORT — must use exactly this, no fallback to 8443
+PORT        = int(os.environ.get("PORT", 8080))
+WEBHOOK_URL = os.environ.get("WEBHOOK_URL", "")
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────
