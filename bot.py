@@ -214,6 +214,12 @@ async def cmd_settings(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def error_handler(update, context):
+    print(f"[ERROR] Unhandled exception: {context.error}")
+    import traceback
+    traceback.print_exc()
+
+
 # ── Entry Point ────────────────────────────────────────────────────────────
 
 async def main():
@@ -226,6 +232,8 @@ async def main():
         ("settings", cmd_settings),
     ]:
         app.add_handler(CommandHandler(cmd, handler))
+
+    app.add_error_handler(error_handler)
 
     await app.initialize()
     await app.start()
