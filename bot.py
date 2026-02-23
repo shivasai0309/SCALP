@@ -4,7 +4,6 @@ bot.py — Telegram bot using WEBHOOK mode (no polling conflict possible)
 
 import asyncio
 import os
-import ccxt
 from datetime import datetime, timezone
 from telegram import Update, Bot
 from telegram.ext import Application, CommandHandler, ContextTypes
@@ -23,14 +22,12 @@ from market_context import (
 # ── State ──────────────────────────────────────────────────────────────────
 bot_active     = False
 last_signals   = {}
-exchange       = ccxt.bybit({
-    "enableRateLimit": True,
-    "options": {"defaultType": "spot"},
-})
 
-# Railway injects PORT automatically
+# No exchange needed — yfinance handles all data fetching
+exchange       = None
+
 PORT           = int(os.environ.get("PORT", 8443))
-WEBHOOK_URL    = os.environ.get("WEBHOOK_URL", "")  # set in Railway variables
+WEBHOOK_URL    = os.environ.get("WEBHOOK_URL", "")
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────
