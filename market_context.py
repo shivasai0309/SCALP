@@ -1,80 +1,66 @@
 """
-market_context.py — Market health layer using yfinance
-yfinance works from any server — no geo-restrictions, no API key needed.
+market_context.py — Market data with multi-exchange fallback
+Tries exchanges in order until one works. Handles any geo-restriction.
 """
 
-import yfinance as yf
+import ccxt
 import pandas as pd
 from datetime import datetime, timezone
 from indicators import calculate_ema, calculate_rsi, calculate_atr, calculate_volume_ma
 from config import HIGH_LIQUIDITY_SESSIONS, LOW_LIQUIDITY_SESSIONS, ATR_PERIOD
 
-# Symbol mapping: our format → yfinance format
-YF_SYMBOLS = {
-    "BTC/USDT":  "BTC-USD",
-    "ETH/USDT":  "ETH-USD",
-    "SOL/USDT":  "SOL-USD",
-    "BNB/USDT":  "BNB-USD",
-    "XRP/USDT":  "XRP-USD",
+# Symbol mappings per exchange
+SYMBOL_MAP = {
+    "kraken":    {"BTC/USDT": "BTC/USD",  "ETH/USDT": "ETH/USD",  "SOL/USDT": "SOL/USD",  "BNB/USDT": "BNB/USD",  "XRP/USDT": "XRP/USD"},
+    "okx":       {"BTC/USDT": "BTC/USDT", "ETH/USDT": "ETH/USDT", "SOL/USDT": "SOL/USDT", "BNB/USDT": "BNB/USDT", "XRP/USDT": "XRP/USDT"},
+    "coinbase":  {"BTC/USDT": "BTC/USD",  "ETH/USDT": "ETH/USD",  "SOL/USDT": "SOL/USD",  "BNB/USDT": "BNB/USD",  "XRP/USDT": "XRP/USD"},
+    "bitfinex":  {"BTC/USDT": "BTC/USD",  "ETH/USDT": "ETH/USD",  "SOL/USDT": "SOL/USD",  "BNB/USDT": "BNB/USD",  "XRP/USDT": "XRP/USD"},
+    "gate":      {"BTC/USDT": "BTC/USDT", "ETH/USDT": "ETH/USDT", "SOL/USDT": "SOL/USDT", "BNB/USDT": "BNB/USDT", "XRP/USDT": "XRP/USDT"},
 }
 
-# Timeframe mapping: our format → yfinance interval
-YF_INTERVALS = {
-    "5m":  "5m",
-    "15m": "15m",
-    "1h":  "1h",
-}
+# Exchange instances — tried in this order
+EXCHANGES = [
+    ("okx",      ccxt.okx({"enableRateLimit": True})),
+    ("kraken",   ccxt.kraken({"enableRateLimit": True})),
+    ("gate",     ccxt.gate({"enableRateLimit": True})),
+    ("coinbase", ccxt.coinbase({"enableRateLimit": True})),
+    ("bitfinex", ccxt.bitfinex({"enableRateLimit": True})),
+]
 
-# Limit → period mapping for yfinance
-def _limit_to_period(timeframe: str, limit: int) -> str:
-    """Convert candle limit to yfinance period string."""
-    minutes = {"5m": 5, "15m": 15, "1h": 60}.get(timeframe, 5)
-    total_minutes = minutes * limit
-    if total_minutes <= 60 * 24:
-        return "1d"
-    elif total_minutes <= 60 * 24 * 5:
-        return "5d"
-    elif total_minutes <= 60 * 24 * 30:
-        return "1mo"
-    return "3mo"
+# Cache: which exchange worked last time
+_working_exchange = None
 
 
 def fetch_ohlcv(exchange, symbol: str, timeframe: str, limit: int = 100) -> pd.DataFrame:
     """
-    Fetch OHLCV data using yfinance.
-    The `exchange` parameter is kept for API compatibility but not used.
+    Try each exchange in order until one returns data.
+    Caches the working exchange for subsequent calls.
     """
-    try:
-        yf_symbol   = YF_SYMBOLS.get(symbol, symbol.replace("/", "-").replace("USDT", "-USD"))
-        yf_interval = YF_INTERVALS.get(timeframe, timeframe)
-        period      = _limit_to_period(timeframe, limit)
+    global _working_exchange
 
-        ticker = yf.Ticker(yf_symbol)
-        raw    = ticker.history(period=period, interval=yf_interval)
+    # Build ordered list — try cached working exchange first
+    ordered = EXCHANGES[:]
+    if _working_exchange:
+        ordered = [(n, e) for n, e in EXCHANGES if n == _working_exchange] + \
+                  [(n, e) for n, e in EXCHANGES if n != _working_exchange]
 
-        if raw.empty:
-            print(f"[ERROR] fetch_ohlcv {symbol}: empty response from yfinance")
-            return pd.DataFrame()
+    for name, exch in ordered:
+        try:
+            sym = SYMBOL_MAP.get(name, {}).get(symbol, symbol)
+            raw = exch.fetch_ohlcv(sym, timeframe=timeframe, limit=limit)
+            if not raw or len(raw) < 10:
+                continue
+            df = pd.DataFrame(raw, columns=["timestamp", "open", "high", "low", "close", "volume"])
+            df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
+            _working_exchange = name
+            print(f"[DATA] {symbol} {timeframe}: {len(df)} candles via {name}")
+            return df
+        except Exception as e:
+            print(f"[WARN] {name} failed for {symbol}: {e}")
+            continue
 
-        df = raw.reset_index()
-        df = df.rename(columns={
-            "Datetime":  "timestamp",
-            "Date":      "timestamp",
-            "Open":      "open",
-            "High":      "high",
-            "Low":       "low",
-            "Close":     "close",
-            "Volume":    "volume",
-        })
-
-        df = df[["timestamp", "open", "high", "low", "close", "volume"]].copy()
-        df = df.tail(limit).reset_index(drop=True)
-        print(f"[DATA] {symbol} {timeframe}: {len(df)} candles fetched")
-        return df
-
-    except Exception as e:
-        print(f"[ERROR] fetch_ohlcv {symbol} {timeframe}: {e}")
-        return pd.DataFrame()
+    print(f"[ERROR] All exchanges failed for {symbol} {timeframe}")
+    return pd.DataFrame()
 
 
 def get_session_info() -> dict:
@@ -111,15 +97,13 @@ def get_btc_market_context(exchange=None) -> dict:
             "description": "BTC data unavailable — signals paused",
             "trend_emoji": "↔️", "price": 0,
         }
-
     ema_fast   = calculate_ema(df, 5)
     ema_slow   = calculate_ema(df, 12)
     rsi        = calculate_rsi(df, 14)
     volatility = get_volatility_state(df)
-
-    last_fast = ema_fast.iloc[-1]
-    last_slow = ema_slow.iloc[-1]
-    last_rsi  = rsi.iloc[-1] if rsi is not None else 50
+    last_fast  = ema_fast.iloc[-1]
+    last_slow  = ema_slow.iloc[-1]
+    last_rsi   = rsi.iloc[-1] if rsi is not None else 50
 
     if last_fast > last_slow and last_rsi > 52:
         trend, trend_emoji = "uptrend",   "📈"
