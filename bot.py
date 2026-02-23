@@ -23,7 +23,10 @@ from market_context import (
 # ── State ──────────────────────────────────────────────────────────────────
 bot_active     = False
 last_signals   = {}
-exchange       = ccxt.bybit({"enableRateLimit": True})
+exchange       = ccxt.bybit({
+    "enableRateLimit": True,
+    "options": {"defaultType": "spot"},
+})
 
 # Railway injects PORT automatically
 PORT           = int(os.environ.get("PORT", 8443))
