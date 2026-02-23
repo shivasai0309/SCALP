@@ -18,33 +18,42 @@ SYMBOL_MAP = {
     "gate":      {"BTC/USDT": "BTC/USDT", "ETH/USDT": "ETH/USDT", "SOL/USDT": "SOL/USDT", "BNB/USDT": "BNB/USDT", "XRP/USDT": "XRP/USDT"},
 }
 
-# Exchange instances — tried in this order
-EXCHANGES = [
-    ("okx",      ccxt.okx({"enableRateLimit": True})),
-    ("kraken",   ccxt.kraken({"enableRateLimit": True})),
-    ("gate",     ccxt.gate({"enableRateLimit": True})),
-    ("coinbase", ccxt.coinbase({"enableRateLimit": True})),
-    ("bitfinex", ccxt.bitfinex({"enableRateLimit": True})),
+# Exchange instances — initialized lazily to prevent startup crashes
+_EXCHANGE_CONFIGS = [
+    ("okx",      lambda: ccxt.okx({"enableRateLimit": True})),
+    ("kraken",   lambda: ccxt.kraken({"enableRateLimit": True})),
+    ("gate",     lambda: ccxt.gate({"enableRateLimit": True})),
+    ("coinbase", lambda: ccxt.coinbase({"enableRateLimit": True})),
+    ("bitfinex", lambda: ccxt.bitfinex({"enableRateLimit": True})),
 ]
 
-# Cache: which exchange worked last time
+_exchanges = {}
+
+def _get_exchange(name, factory):
+    if name not in _exchanges:
+        try:
+            _exchanges[name] = factory()
+        except Exception as e:
+            print(f"[WARN] Could not init {name}: {e}")
+            _exchanges[name] = None
+    return _exchanges[name]
+
+
 _working_exchange = None
 
 
 def fetch_ohlcv(exchange, symbol: str, timeframe: str, limit: int = 100) -> pd.DataFrame:
-    """
-    Try each exchange in order until one returns data.
-    Caches the working exchange for subsequent calls.
-    """
     global _working_exchange
 
-    # Build ordered list — try cached working exchange first
-    ordered = EXCHANGES[:]
+    ordered = _EXCHANGE_CONFIGS[:]
     if _working_exchange:
-        ordered = [(n, e) for n, e in EXCHANGES if n == _working_exchange] + \
-                  [(n, e) for n, e in EXCHANGES if n != _working_exchange]
+        ordered = [(n, f) for n, f in _EXCHANGE_CONFIGS if n == _working_exchange] + \
+                  [(n, f) for n, f in _EXCHANGE_CONFIGS if n != _working_exchange]
 
-    for name, exch in ordered:
+    for name, factory in ordered:
+        exch = _get_exchange(name, factory)
+        if exch is None:
+            continue
         try:
             sym = SYMBOL_MAP.get(name, {}).get(symbol, symbol)
             raw = exch.fetch_ohlcv(sym, timeframe=timeframe, limit=limit)
