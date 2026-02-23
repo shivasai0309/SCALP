@@ -231,7 +231,23 @@ async def main():
     await app.start()
 
     if WEBHOOK_URL:
-        # Webhook mode — no polling conflict possible
+        # First explicitly register webhook with Telegram
+        import httpx
+        try:
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(
+                    f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/setWebhook",
+                    params={
+                        "url": WEBHOOK_URL,
+                        "allowed_updates": '["message"]',
+                        "drop_pending_updates": "true",
+                    },
+                    timeout=10,
+                )
+                print(f"[INIT] setWebhook response: {resp.json()}")
+        except Exception as e:
+            print(f"[INIT] setWebhook error: {e}")
+
         print(f"[INIT] Starting webhook on port {PORT}")
         await app.updater.start_webhook(
             listen="0.0.0.0",
