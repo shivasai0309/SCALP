@@ -22,11 +22,26 @@ from market_context import (
 # ── State ──────────────────────────────────────────────────────────────────
 bot_active     = False
 last_signals   = {}
-exchange       = None  # Data fetched via Kraken in market_context.py
+exchange       = None
+
+# Dynamic watchlist — starts with defaults from config, editable via Telegram
+active_coins   = list(COINS)
 
 # Railway always injects PORT — must use exactly this, no fallback to 8443
 PORT        = int(os.environ.get("PORT", 8080))
 WEBHOOK_URL = os.environ.get("WEBHOOK_URL", "")
+
+
+def normalize_coin(raw: str) -> str:
+    """Convert any user input to standard XXXUSDT format."""
+    s = raw.upper().strip()
+    # Strip slashes and USDT/USD suffix then re-add USDT
+    s = s.replace("/", "").replace("-", "")
+    if s.endswith("USDT"):
+        return s
+    if s.endswith("USD"):
+        return s[:-3] + "USDT"
+    return s + "USDT"
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────
@@ -80,7 +95,7 @@ async def run_scanner(bot):
 
             watch_rows = []
 
-            for symbol in COINS:
+            for symbol in list(active_coins):
                 try:
                     sig = evaluate_coin(exchange, symbol, market_context, session)
                     if sig and not is_on_cooldown(symbol, sig["direction"]):
@@ -134,15 +149,31 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     global bot_active
     bot_active = True
     await update.message.reply_text(
-        "✅ *Signal Bot ACTIVATED*\n\n"
-        "Scanning BTC, ETH, SOL, BNB, XRP every 5 minutes.\n"
-        "Signals fire when 4+ confluence factors align.\n\n"
-        "Commands:\n"
-        "/stop — Pause signals\n"
-        "/status — Current bot status\n"
-        "/context — BTC market context\n"
-        "/btc /eth /sol /bnb /xrp — Snapshot any coin\n"
-        "/settings — View current settings",
+        "⚡ *SCALPish Bot — ACTIVATED*\n"
+        "━━━━━━━━━━━━━━━━━━━━━\n\n"
+        "🔍 Scanning your watchlist every 5 min\n"
+        "📡 Signals fire at 4+/6 confluence\n\n"
+        "━━━━━━━━━━━━━━━━━━━━━\n"
+        "*📊 MARKET*\n"
+        "/context — BTC trend & market mode\n"
+        "/status — Bot state & recent signals\n"
+        "/settings — View current config\n\n"
+        "*📋 WATCHLIST*\n"
+        "/coins — View current watchlist\n"
+        "/add `BTC DOGE AVAX` — Add coins\n"
+        "/remove `DOGE` — Remove a coin\n"
+        "/reset — Restore default coins\n\n"
+        "*🔎 SNAPSHOTS*\n"
+        "/btc — BTC/USDT snapshot\n"
+        "/eth — ETH/USDT snapshot\n"
+        "/sol — SOL/USDT snapshot\n"
+        "/bnb — BNB/USDT snapshot\n"
+        "/xrp — XRP/USDT snapshot\n\n"
+        "*⚙️ CONTROL*\n"
+        "/stop — Pause all signals\n"
+        "/start — Resume signals\n"
+        "━━━━━━━━━━━━━━━━━━━━━\n"
+        "⚠️ _Always wait for candle CLOSE before entry_",
         parse_mode=ParseMode.MARKDOWN,
     )
 
@@ -213,6 +244,98 @@ async def cmd_settings(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def cmd_coins(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Show current watchlist."""
+    coins_display = "\n".join(f"  • {c.replace('USDT', '/USDT')}" for c in active_coins)
+    await update.message.reply_text(
+        f"📋 *CURRENT WATCHLIST* ({len(active_coins)} coins)\n\n"
+        f"{coins_display}\n\n"
+        f"_Use /add BTC ETH DOGE to add coins_\n"
+        f"_Use /remove DOGE to remove a coin_\n"
+        f"_Use /reset to restore defaults_",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+async def cmd_add(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Add coins to watchlist. Usage: /add DOGE AVAX LINK"""
+    global active_coins
+    if not ctx.args:
+        await update.message.reply_text(
+            "Usage: `/add DOGE AVAX LINK`\nProvide at least one coin symbol.",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    added, already, skipped = [], [], []
+    for raw in ctx.args:
+        coin = normalize_coin(raw)
+        if coin in active_coins:
+            already.append(coin.replace("USDT", "/USDT"))
+        else:
+            active_coins.append(coin)
+            added.append(coin.replace("USDT", "/USDT"))
+
+    lines = []
+    if added:    lines.append(f"✅ Added: {', '.join(added)}")
+    if already:  lines.append(f"⚠️ Already watching: {', '.join(already)}")
+
+    all_coins = ", ".join(c.replace("USDT", "/USDT") for c in active_coins)
+    await update.message.reply_text(
+        "\n".join(lines) + f"\n\n📋 *Watchlist now:* {all_coins}",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+async def cmd_remove(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Remove a coin from watchlist. Usage: /remove DOGE"""
+    global active_coins
+    if not ctx.args:
+        await update.message.reply_text(
+            "Usage: `/remove DOGE`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    removed, not_found = [], []
+    for raw in ctx.args:
+        coin = normalize_coin(raw)
+        if coin in active_coins:
+            active_coins.remove(coin)
+            removed.append(coin.replace("USDT", "/USDT"))
+        else:
+            not_found.append(coin.replace("USDT", "/USDT"))
+
+    if not active_coins:
+        active_coins = list(COINS)  # Safety: never allow empty list
+        await update.message.reply_text(
+            "⚠️ Can't remove all coins. Restored default watchlist.",
+            parse_mode=ParseMode.MARKDOWN,
+        )
+        return
+
+    lines = []
+    if removed:   lines.append(f"✅ Removed: {', '.join(removed)}")
+    if not_found: lines.append(f"⚠️ Not in watchlist: {', '.join(not_found)}")
+
+    all_coins = ", ".join(c.replace("USDT", "/USDT") for c in active_coins)
+    await update.message.reply_text(
+        "\n".join(lines) + f"\n\n📋 *Watchlist now:* {all_coins}",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
+async def cmd_reset(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Reset watchlist to defaults."""
+    global active_coins
+    active_coins = list(COINS)
+    coins_display = ", ".join(c.replace("USDT", "/USDT") for c in active_coins)
+    await update.message.reply_text(
+        f"🔄 *Watchlist reset to defaults*\n\n{coins_display}",
+        parse_mode=ParseMode.MARKDOWN,
+    )
+
+
 async def error_handler(update, context):
     print(f"[ERROR] Unhandled exception: {context.error}")
     import traceback
@@ -229,6 +352,8 @@ async def main():
         ("context", cmd_context), ("btc", cmd_btc), ("eth", cmd_eth),
         ("sol", cmd_sol), ("bnb", cmd_bnb), ("xrp", cmd_xrp),
         ("settings", cmd_settings),
+        ("coins", cmd_coins), ("add", cmd_add),
+        ("remove", cmd_remove), ("reset", cmd_reset),
     ]:
         app.add_handler(CommandHandler(cmd, handler))
 
@@ -236,6 +361,25 @@ async def main():
 
     await app.initialize()
     await app.start()
+
+    # Register commands with Telegram — shows up in the / menu
+    await app.bot.set_my_commands([
+        ("start",   "▶️ Activate bot & show commands"),
+        ("stop",    "⏸ Pause all signals"),
+        ("status",  "📊 Bot state & recent signals"),
+        ("context", "🌐 BTC market context"),
+        ("coins",   "📋 View current watchlist"),
+        ("add",     "➕ Add coins — /add DOGE AVAX"),
+        ("remove",  "➖ Remove a coin — /remove DOGE"),
+        ("reset",   "🔄 Restore default watchlist"),
+        ("btc",     "🔎 BTC/USDT snapshot"),
+        ("eth",     "🔎 ETH/USDT snapshot"),
+        ("sol",     "🔎 SOL/USDT snapshot"),
+        ("bnb",     "🔎 BNB/USDT snapshot"),
+        ("xrp",     "🔎 XRP/USDT snapshot"),
+        ("settings","⚙️ View current config"),
+    ])
+    print("[INIT] Bot commands registered")
 
     if WEBHOOK_URL:
         # First explicitly register webhook with Telegram
