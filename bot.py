@@ -362,37 +362,24 @@ async def main():
     await app.initialize()
     await app.start()
 
-    if WEBHOOK_URL:
-        import httpx
-        try:
-            async with httpx.AsyncClient() as client:
-                resp = await client.get(
-                    f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/setWebhook",
-                    params={
-                        "url": WEBHOOK_URL,
-                        "allowed_updates": '["message"]',
-                        "drop_pending_updates": "true",
-                    },
-                    timeout=10,
-                )
-                print(f"[INIT] setWebhook response: {resp.json()}")
-        except Exception as e:
-            print(f"[INIT] setWebhook error: {e}")
+    # Register webhook URL with Telegram
+    import httpx
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(
+                f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/setWebhook",
+                params={
+                    "url": WEBHOOK_URL,
+                    "allowed_updates": '["message"]',
+                    "drop_pending_updates": "true",
+                },
+                timeout=10,
+            )
+            print(f"[INIT] setWebhook response: {resp.json()}")
+    except Exception as e:
+        print(f"[INIT] setWebhook error: {e}")
 
-        print(f"[INIT] Starting webhook on port {PORT}")
-        await app.updater.start_webhook(
-            listen="0.0.0.0",
-            port=PORT,
-            url_path="/telegram",
-            webhook_url=WEBHOOK_URL,
-            drop_pending_updates=True,
-        )
-        print("[INIT] Webhook started successfully")
-    else:
-        print("[INIT] No WEBHOOK_URL set — using polling (dev mode)")
-        await app.updater.start_polling(drop_pending_updates=True)
-
-    # Register commands with Telegram after webhook is live
+    # Register bot commands
     try:
         await app.bot.set_my_commands([
             ("start",    "Activate bot and show commands"),
@@ -414,6 +401,37 @@ async def main():
     except Exception as e:
         print(f"[INIT] set_my_commands failed (non-fatal): {e}")
 
+    # Custom aiohttp webhook server — bypasses PTB's internal server
+    from aiohttp import web
+    from telegram import Update
+
+    async def handle_telegram(request):
+        try:
+            data = await request.json()
+            print(f"[WEBHOOK] Received update: {list(data.keys())}")
+            update = Update.de_json(data, app.bot)
+            await app.process_update(update)
+            return web.Response(text="OK", status=200)
+        except Exception as e:
+            print(f"[WEBHOOK] Error processing update: {e}")
+            import traceback
+            traceback.print_exc()
+            return web.Response(text="OK", status=200)  # Always return 200 to Telegram
+
+    async def handle_health(request):
+        return web.Response(text="OK", status=200)
+
+    aio_app = web.Application()
+    aio_app.router.add_post("/telegram", handle_telegram)
+    aio_app.router.add_get("/health", handle_health)
+
+    runner = web.AppRunner(aio_app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", PORT)
+    await site.start()
+    print(f"[INIT] Webhook server started on port {PORT}")
+
+    # Run scanner as background task
     scanner_task = asyncio.create_task(run_scanner(app.bot))
 
     try:
@@ -421,7 +439,7 @@ async def main():
     except asyncio.CancelledError:
         pass
     finally:
-        await app.updater.stop()
+        await runner.cleanup()
         await app.stop()
         await app.shutdown()
 
