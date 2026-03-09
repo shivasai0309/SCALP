@@ -362,27 +362,7 @@ async def main():
     await app.initialize()
     await app.start()
 
-    # Register commands with Telegram — shows up in the / menu
-    await app.bot.set_my_commands([
-        ("start",   "▶️ Activate bot & show commands"),
-        ("stop",    "⏸ Pause all signals"),
-        ("status",  "📊 Bot state & recent signals"),
-        ("context", "🌐 BTC market context"),
-        ("coins",   "📋 View current watchlist"),
-        ("add",     "➕ Add coins — /add DOGE AVAX"),
-        ("remove",  "➖ Remove a coin — /remove DOGE"),
-        ("reset",   "🔄 Restore default watchlist"),
-        ("btc",     "🔎 BTC/USDT snapshot"),
-        ("eth",     "🔎 ETH/USDT snapshot"),
-        ("sol",     "🔎 SOL/USDT snapshot"),
-        ("bnb",     "🔎 BNB/USDT snapshot"),
-        ("xrp",     "🔎 XRP/USDT snapshot"),
-        ("settings","⚙️ View current config"),
-    ])
-    print("[INIT] Bot commands registered")
-
     if WEBHOOK_URL:
-        # First explicitly register webhook with Telegram
         import httpx
         try:
             async with httpx.AsyncClient() as client:
@@ -409,9 +389,30 @@ async def main():
         )
         print("[INIT] Webhook started successfully")
     else:
-        # Fallback: polling (local dev only)
         print("[INIT] No WEBHOOK_URL set — using polling (dev mode)")
         await app.updater.start_polling(drop_pending_updates=True)
+
+    # Register commands with Telegram after webhook is live
+    try:
+        await app.bot.set_my_commands([
+            ("start",    "Activate bot and show commands"),
+            ("stop",     "Pause all signals"),
+            ("status",   "Bot state and recent signals"),
+            ("context",  "BTC market context"),
+            ("coins",    "View current watchlist"),
+            ("add",      "Add coins - /add DOGE AVAX"),
+            ("remove",   "Remove a coin - /remove DOGE"),
+            ("reset",    "Restore default watchlist"),
+            ("btc",      "BTC/USDT snapshot"),
+            ("eth",      "ETH/USDT snapshot"),
+            ("sol",      "SOL/USDT snapshot"),
+            ("bnb",      "BNB/USDT snapshot"),
+            ("xrp",      "XRP/USDT snapshot"),
+            ("settings", "View current config"),
+        ])
+        print("[INIT] Bot commands registered")
+    except Exception as e:
+        print(f"[INIT] set_my_commands failed (non-fatal): {e}")
 
     scanner_task = asyncio.create_task(run_scanner(app.bot))
 
