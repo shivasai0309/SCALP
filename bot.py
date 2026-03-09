@@ -425,11 +425,23 @@ async def main():
     aio_app.router.add_post("/telegram", handle_telegram)
     aio_app.router.add_get("/health", handle_health)
 
+    print(f"[INIT] PORT env value: {os.environ.get('PORT', 'NOT SET')} → using {PORT}")
+    print(f"[INIT] WEBHOOK_URL: {WEBHOOK_URL}")
+
     runner = web.AppRunner(aio_app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", PORT)
     await site.start()
     print(f"[INIT] Webhook server started on port {PORT}")
+
+    # Self-test: confirm server is actually accepting connections
+    try:
+        import httpx
+        async with httpx.AsyncClient() as client:
+            r = await client.get(f"http://localhost:{PORT}/health", timeout=5)
+            print(f"[INIT] Self-test: /health returned {r.status_code}")
+    except Exception as e:
+        print(f"[INIT] Self-test FAILED: {e}")
 
     # Run scanner as background task
     scanner_task = asyncio.create_task(run_scanner(app.bot))
