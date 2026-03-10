@@ -84,15 +84,6 @@ async def run_scanner(bot):
             session        = get_session_info()
             market_context = get_btc_market_context(exchange)
 
-            if market_context["mode"] == "suppressed":
-                await send_message(bot,
-                    f"⛔ *MARKET SUPPRESSED*\n"
-                    f"Extreme volatility detected. Signals paused.\n"
-                    f"🕐 {datetime.now(timezone.utc).strftime('%H:%M UTC')}"
-                )
-                await asyncio.sleep(SCAN_INTERVAL_SECONDS)
-                continue
-
             watch_rows = []
 
             for symbol in list(active_coins):

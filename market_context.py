@@ -121,12 +121,12 @@ def get_btc_market_context(exchange=None) -> dict:
     else:
         trend, trend_emoji = "ranging",   "↔️"
 
-    if volatility == "high":
-        mode, mode_emoji, mode_desc = "suppressed", "🔴", "HIGH VOLATILITY — Signals suppressed"
-    elif trend in ("uptrend", "downtrend"):
-        mode, mode_emoji, mode_desc = "favorable",  "✅", f"FAVORABLE — {trend.capitalize()} active"
+    if trend in ("uptrend", "downtrend"):
+        mode, mode_emoji, mode_desc = "favorable", "✅", f"FAVORABLE — {trend.capitalize()} active"
+    elif volatility == "high":
+        mode, mode_emoji, mode_desc = "caution", "🟡", "HIGH VOLATILITY — Trade with caution"
     else:
-        mode, mode_emoji, mode_desc = "caution",    "🟡", "CAUTION — Mixed signals"
+        mode, mode_emoji, mode_desc = "caution", "🟡", "CAUTION — Mixed signals"
 
     return {
         "trend": trend, "trend_emoji": trend_emoji,
