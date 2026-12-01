@@ -141,5 +141,5 @@ leverage.py         ← Leverage calculator with caps
 config.py           ← All settings in one place
 requirements.txt    ← Python dependencies
 railway.toml        ← Railway deployment config
-get_chat_id.py      ← One-time helper to find your Chat ID
+get_chat_id.py      ← One-time helper to find your Chat ID 
 ```
